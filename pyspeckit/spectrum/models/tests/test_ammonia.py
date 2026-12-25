@@ -315,3 +315,103 @@ def test_ammonia_guessing():
     assert rslt == [3.73*2, 3.73, 15, 'wid1', 'cen1', 0.5,
                     4.73*2, 4.73, 15, 'wid2', 'cen2', 0.5,
                    ]
+
+
+def test_ammonia_return_components_fillingfraction():
+    """
+    Regression test for #460: return_components=True must scale hyperfine
+    components by fillingfraction, matching the full-spectrum model.
+    """
+    x = units.SpectroscopicAxis(
+        np.r_[np.linspace(23.691, 23.698, 256),
+              np.linspace(23.718, 23.727, 256)],
+        unit='GHz',
+    )
+    kw = dict(width=1.6, tau={'oneone': 1.5, 'twotwo': 0.9},
+              line_names=['oneone', 'twotwo'], return_components=True)
+
+    full = ammonia.ammonia(x, tex=10, fillingfraction=1.0, **kw)
+    default_ff = ammonia.ammonia(x, tex=10, fillingfraction=None, **kw)
+    half = ammonia.ammonia(x, tex=10, fillingfraction=0.5, **kw)
+    zero = ammonia.ammonia(x, tex=10, fillingfraction=0.0, **kw)
+
+    n_expected = (len(ammonia_constants.voff_lines_dict['oneone']) +
+                  len(ammonia_constants.voff_lines_dict['twotwo']))
+    assert full.shape == (n_expected, x.size)
+    assert full.max() > 0
+    np.testing.assert_array_equal(full, default_ff)
+    np.testing.assert_allclose(half, 0.5 * full, rtol=1e-14, atol=0)
+    np.testing.assert_array_equal(zero, np.zeros_like(full))
+
+
+def test_ammonia_return_components_dict_tex():
+    """
+    Regression test for #460: return_components=True with per-line dict tex
+    must evaluate each hyperfine component with its parent line's tex and
+    fillingfraction without a broadcasting error.
+    """
+    x = units.SpectroscopicAxis(
+        np.r_[np.linspace(23.691, 23.698, 256),
+              np.linspace(23.718, 23.727, 256)],
+        unit='GHz',
+    )
+    tau = {'oneone': 1.5, 'twotwo': 0.9}
+    comps = ammonia.ammonia(
+        x, tex={'oneone': 10, 'twotwo': 14}, tau=tau, width=1.6,
+        fillingfraction=0.4, line_names=['oneone', 'twotwo'],
+        return_components=True,
+    )
+    comp_11 = ammonia.ammonia(
+        x, tex=10, tau={'oneone': 1.5}, width=1.6,
+        fillingfraction=0.4, line_names=['oneone'],
+        return_components=True,
+    )
+    comp_22 = ammonia.ammonia(
+        x, tex=14, tau={'twotwo': 0.9}, width=1.6,
+        fillingfraction=0.4, line_names=['twotwo'],
+        return_components=True,
+    )
+
+    n11 = len(ammonia_constants.voff_lines_dict['oneone'])
+    n22 = len(ammonia_constants.voff_lines_dict['twotwo'])
+    assert comps.shape == (n11 + n22, x.size)
+    np.testing.assert_array_equal(comps[:n11], comp_11)
+    np.testing.assert_array_equal(comps[n11:], comp_22)
+
+    # Optically thin limit: sum of components matches the full spectrum closely.
+    thin_tau = {'oneone': 1e-4, 'twotwo': 1e-4}
+    thin_comps = ammonia.ammonia(
+        x, tex={'oneone': 10, 'twotwo': 14}, tau=thin_tau, width=1.6,
+        fillingfraction=0.4, line_names=['oneone', 'twotwo'],
+        return_components=True,
+    )
+    thin_spec = ammonia.ammonia(
+        x, tex={'oneone': 10, 'twotwo': 14}, tau=thin_tau, width=1.6,
+        fillingfraction=0.4, line_names=['oneone', 'twotwo'],
+        return_components=False,
+    )
+    np.testing.assert_allclose(thin_comps.sum(axis=0), thin_spec, rtol=1e-3, atol=1e-12)
+
+
+def test_ammonia_return_components_empty_lines():
+    x = units.SpectroscopicAxis(np.linspace(23.691, 23.698, 32), unit='GHz')
+    empty_scalar = ammonia.ammonia(
+        x, tex=10, tau={}, width=1.0, line_names=[], return_components=True,
+    )
+    empty_dict = ammonia.ammonia(
+        x, tex={}, tau={}, width=1.0, line_names=[], return_components=True,
+    )
+    assert empty_scalar.shape == (0, x.size)
+    assert empty_dict.shape == (0, x.size)
+
+    # return_tau_profile remains unaffected by fillingfraction
+    tau_full = ammonia.ammonia(
+        x, tex=10, tau={'oneone': 1.5}, width=1.0, fillingfraction=1.0,
+        line_names=['oneone'], return_tau_profile=True,
+    )
+    tau_half = ammonia.ammonia(
+        x, tex=10, tau={'oneone': 1.5}, width=1.0, fillingfraction=0.5,
+        line_names=['oneone'], return_tau_profile=True,
+    )
+    np.testing.assert_array_equal(tau_full['oneone'], tau_half['oneone'])
+

@@ -269,7 +269,7 @@ def ammonia(xarr, trot=20, tex=None, ntot=14, width=1, xoff_v=0.0, fortho=0.0,
                                        constants=constants,
                                       )
 
-    if not return_tau_profile and model_spectrum.min() < 0 and background_tb == TCMB and not ignore_neg_models:
+    if not return_tau_profile and model_spectrum.size > 0 and model_spectrum.min() < 0 and background_tb == TCMB and not ignore_neg_models:
         raise ValueError("Model dropped below zero.  That is not possible "
                          " normally.  Here are the input values: "+
                          ("tex: {0} ".format(tex)) +
@@ -447,6 +447,8 @@ def _ammonia_spectrum(xarr, tex, tau_dict, width, xoff_v, fortho, line_names,
     if fillingfraction is None:
         fillingfraction = 1.0
 
+    T0 = (h*xarr.value*1e9/kb) # "temperature" of wavelength
+
     # "runspec" means "running spectrum": it is accumulated over a loop
     runspec = np.zeros(len(xarr))
 
@@ -465,6 +467,10 @@ def _ammonia_spectrum(xarr, tex, tau_dict, width, xoff_v, fortho, line_names,
         nuwidth = np.abs(width/ckms*lines)
         nuoff = xoff_v/ckms*lines
 
+        tex_line = tex[linename] if isinstance(tex, dict) else tex
+        term1_line = (T0/(np.exp(T0/tex_line)-1) -
+                      T0/(np.exp(T0/background_tb)-1))
+
         # tau array
         tauprof = np.zeros(len(xarr))
         for kk,nuo in enumerate(nuoff):
@@ -472,31 +478,19 @@ def _ammonia_spectrum(xarr, tex, tau_dict, width, xoff_v, fortho, line_names,
                         np.exp(-(xarr.value+nuo-lines[kk])**2 /
                                (2.0*nuwidth[kk]**2)))
             if return_components:
-                components.append(tauprof_)
+                components.append(term1_line * (1-np.exp(-tauprof_)) * fillingfraction)
             tauprof += tauprof_
 
         if return_tau_profile:
             tau_profile[linename] = tauprof
 
-        T0 = (h*xarr.value*1e9/kb) # "temperature" of wavelength
-
-        if isinstance(tex, dict):
-            runspec = ((T0/(np.exp(T0/tex[linename])-1) -
-                        T0/(np.exp(T0/background_tb)-1)) *
-                       (1-np.exp(-tauprof)) * fillingfraction + runspec)
-        else:
-            runspec = ((T0/(np.exp(T0/tex)-1) -
-                        T0/(np.exp(T0/background_tb)-1)) *
-                       (1-np.exp(-tauprof)) * fillingfraction + runspec)
+        runspec = term1_line * (1-np.exp(-tauprof)) * fillingfraction + runspec
 
 
     if return_components:
-        if isinstance(tex, dict):
-            term1 = [(T0/(np.exp(T0/tex[linename])-1)-T0/(np.exp(T0/background_tb)-1))
-                     for linename in line_names]
-        else:
-            term1 = (T0/(np.exp(T0/tex)-1)-T0/(np.exp(T0/background_tb)-1))
-        return term1*(1-np.exp(-1*np.array(components)))
+        if components:
+            return np.array(components)
+        return np.empty((0, len(xarr)))
     elif return_tau_profile:
         return tau_profile
     else:
